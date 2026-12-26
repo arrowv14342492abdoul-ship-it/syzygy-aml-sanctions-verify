@@ -1,0 +1,95 @@
+name: 'Syzygy AML, Sanctions & Dual-PQC goAML Verifier (30 Rules)'
+description: 'Zero-dependency Apache-2.0 CLI verifying AML/Sanctions bundles across 30 deterministic statutory & cryptographic rules (AML-001..AML-030) with OASIS SARIF 2.1.0 & CycloneDX 1.6 CBOM output.'
+author: 'Syzygy Holdings B.V. (Standalone EU Entity) & Syzygy Defense, Inc. (Standalone US Entity)'
+branding:
+  icon: 'shield'
+  color: 'blue'
+
+inputs:
+  bundle:
+    description: 'Path to the AML/Sanctions/goAML JSON verification bundle to audit'
+    required: true
+  profile:
+    description: 'Verification profile: all | eu-amla-2027 | us-fincen-ofac | uk-ofsi-eccta | tbml-chpl | crypto-tfr'
+    required: false
+    default: 'all'
+  strict:
+    description: 'Fail on advisory warnings as well as critical/high findings ("true" or "false")'
+    required: false
+    default: 'false'
+  sarif-output:
+    description: 'Output path for OASIS SARIF 2.1.0 report'
+    required: false
+    default: 'syzygy-aml-verify.sarif'
+  cbom-output:
+    description: 'Output path for OWASP CycloneDX 1.6 CBOM report'
+    required: false
+    default: 'syzygy-aml-cbom.cdx.json'
+
+outputs:
+  verdict:
+    description: 'Audit verdict (COMPLIANT_VERIFIED, ADVISORY_WARNINGS, or NONCOMPLIANT_VETO_TRIGGERED)'
+    value: ${{ steps.aml_verify.outputs.verdict }}
+  score-pct:
+    description: 'Compliance verification score percentage (0-100)'
+    value: ${{ steps.aml_verify.outputs.score_pct }}
+  passed-count:
+    description: 'Number of passed rules'
+    value: ${{ steps.aml_verify.outputs.passed_count }}
+  failed-count:
+    description: 'Number of failed rules'
+    value: ${{ steps.aml_verify.outputs.failed_count }}
+  sarif-path:
+    description: 'Path to generated SARIF 2.1.0 report'
+    value: ${{ steps.aml_verify.outputs.sarif_path }}
+  cbom-path:
+    description: 'Path to generated CycloneDX 1.6 CBOM report'
+    value: ${{ steps.aml_verify.outputs.cbom_path }}
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Run Syzygy AML & Sanctions Verifier
+      id: aml_verify
+      shell: bash
+      env:
+        INPUT_BUNDLE: ${{ inputs.bundle }}
+        INPUT_PROFILE: ${{ inputs.profile }}
+        INPUT_STRICT: ${{ inputs.strict }}
+        INPUT_SARIF: ${{ inputs.sarif-output }}
+        INPUT_CBOM: ${{ inputs.cbom-output }}
+        CLI_BIN: ${{ github.action_path }}/bin/syzygy-aml-verify.mjs
+      run: |
+        set -euo pipefail
+        STRICT_ARGS=()
+        if [ "$INPUT_STRICT" = "true" ]; then
+          STRICT_ARGS+=(--strict)
+        fi
+        REPORT_JSON="syzygy-aml-report.json"
+        VERIFY_EXIT=0
+        node "$CLI_BIN" audit \
+          --bundle "$INPUT_BUNDLE" \
+          --profile "$INPUT_PROFILE" \
+          --sarif "$INPUT_SARIF" \
+          --cbom "$INPUT_CBOM" \
+          --json "$REPORT_JSON" \
+          "${STRICT_ARGS[@]}" || VERIFY_EXIT=$?
+
+        node -e '
+          const fs = require("node:fs");
+          const report = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+          const out = [
+            `verdict=${report.verdict}`,
+            `score_pct=${report.scorePct}`,
+            `passed_count=${report.passedCount}`,
+            `failed_count=${report.failedCount}`,
+            `sarif_path=${process.argv[2]}`,
+            `cbom_path=${process.argv[3]}`,
+          ].join("\n") + "\n";
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, out);
+        ' "$REPORT_JSON" "$INPUT_SARIF" "$INPUT_CBOM"
+
+        if [ "$VERIFY_EXIT" -ne 0 ]; then
+          echo "AML/Sanctions verification failed with exit code $VERIFY_EXIT."
+          exit "$VERIFY_EXIT"
+        fi

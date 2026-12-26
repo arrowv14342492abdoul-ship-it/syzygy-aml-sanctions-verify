@@ -1,0 +1,69 @@
+{
+  "name": "@syzygy-pqc/aml-sanctions-verify",
+  "version": "1.0.0",
+  "description": "Zero-dependency, €0 Forever Apache-2.0 Offline Verifier CLI & SDK for AML/Sanctions compliance: 30 deterministic rules (AML-001..AML-030) spanning Merkle-Delta sanctions whitelists, ISO 20022 pacs.008 & EU TFR IVMS101, cyclic Leontief UBO 50%-rule & OCDS/TED procurement checks, TBML/CHPL/Dark-STS physics, EU AMLR Art. 75 PET & GDPR Art. 22 HITL gates, 31 U.S.C. §5318(g)(2) anti-tipping-off, Division #19/#20 §6103 firewall, and Dual-PQC ML-DSA-87/SLH-DSA-256s goAML 5.x SAR court bundles.",
+  "type": "module",
+  "license": "Apache-2.0",
+  "author": "Syzygy Holdings B.V. (Standalone EU Entity) & Syzygy Defense, Inc. (Standalone US Entity)",
+  "homepage": "https://github.com/arrowv14342492abdoul-ship-it/syzygy-aml-sanctions-verify#readme",
+  "bugs": {
+    "url": "https://github.com/arrowv14342492abdoul-ship-it/syzygy-aml-sanctions-verify/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/arrowv14342492abdoul-ship-it/syzygy-aml-sanctions-verify.git"
+  },
+  "bin": {
+    "syzygy-aml-verify": "./bin/syzygy-aml-verify.mjs"
+  },
+  "exports": {
+    ".": "./src/index.mjs"
+  },
+  "files": [
+    "bin/",
+    "src/",
+    "action.yml",
+    "LICENSE",
+    "README.md",
+    "SECURITY.md",
+    "CONTRIBUTING.md"
+  ],
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "keywords": [
+    "aml",
+    "sanctions-screening",
+    "ofac",
+    "ofsi",
+    "eu-amla",
+    "eu-amlr",
+    "iso-20022",
+    "pacs-008",
+    "goaml",
+    "fincen",
+    "ubo",
+    "leontief",
+    "shapley-shubik",
+    "tbml",
+    "chpl",
+    "travel-rule",
+    "ivms101",
+    "pqc",
+    "ml-dsa-87",
+    "slh-dsa-256s",
+    "ml-kem-1024",
+    "goldilocks-stark",
+    "sarif",
+    "cyclonedx",
+    "zero-dependency"
+  ],
+  "scripts": {
+    "test": "node --test test/amlSanctionsVerify.test.mjs",
+    "selftest": "node bin/syzygy-aml-verify.mjs selftest"
+  },
+  "dependencies": {},
+  "publishConfig": {
+    "access": "public"
+  }
+}
