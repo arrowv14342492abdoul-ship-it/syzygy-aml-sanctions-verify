@@ -1,5 +1,12 @@
 # `@syzygy-pqc/aml-sanctions-verify` (`v1.0.0`)
 
+<!-- SYZYGY_W87_BADGES_START -->
+[![npm version](https://img.shields.io/npm/v/%40syzygy-pqc%2Faml-sanctions-verify?color=06b6d4&label=npm)](https://www.npmjs.com/package/@syzygy-pqc/aml-sanctions-verify)
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-10b981.svg)](./LICENSE)
+[![Node.js >=22](https://img.shields.io/badge/node-%3E%3D22-3b82f6.svg)](https://nodejs.org)
+[![Commercial Pro & x402](https://img.shields.io/badge/SYZYGY%20Pro%20%26%20x402-syzygy--pqc.eu-8b5cf6.svg)](https://syzygy-pqc.eu/?dealroom=commercial&pkg=aml-sanctions-verify&cliff=eic-aml-genius-jan&sku=syz-finint-tax-sandbox-mo)
+<!-- SYZYGY_W87_BADGES_END -->
+
 **Zero-dependency, `€0 Forever` Apache-2.0 Offline Verifier CLI & ESM SDK** for Anti-Money Laundering (AML), Sanctions Screening, Cyclic UBO 50%-Rule Ownership Algebra, TBML/Maritime Physics, Cross-Bank PETs, and Court-Admissible Dual-PQC `goAML 5.x` / FinCEN SAR Bundles.
 
 Maintained jointly by **Syzygy Holdings B.V.** (Netherlands · Standalone EU Entity · 100% EU ITAR-Free) and **Syzygy Defense, Inc.** (United States · Independent Standalone US Entity · Zero FOCI).
@@ -48,3 +55,21 @@ console.log(report.verdict, report.passedCount, report.failedCount);
 
 ## License
 Apache License 2.0 — **`€0 Forever`**.
+
+<!-- SYZYGY_W87_PLG_START -->
+---
+
+## Commercial Pro, Enterprise Fleet & Autonomous `x402` API
+
+This CLI is **€0 Forever (Apache-2.0)** for local and CI/CD verification. Need continuous multi-cluster automation, offline FIPS 204 ML-DSA-87 compliance certificates (`.syzygy-lic.json`), or pay-per-call AI agent verification?
+
+| Tier | Deployment & Capabilities | Pricing | Action |
+| :--- | :--- | :--- | :--- |
+| **Apache-2.0 Open-Core** | Local CLI, GitHub Actions, SARIF / CycloneDX CBOM | **€0 Forever** | `yarn add @syzygy-pqc/aml-sanctions-verify` |
+| **Pro Starter (Self-Serve Card / SEPA)** | 14-day business-email trial or instant `.syzygy-lic.json` ML-DSA-87 license (`--license`) | **From €399/mo** | [Start Pro / 14d Trial](https://syzygy-pqc.eu/?dealroom=commercial&pkg=aml-sanctions-verify&cliff=eic-aml-genius-jan&sku=syz-finint-tax-sandbox-mo) |
+| **Enterprise Suite (`SYZ-SANCTIONS-SCREEN Enterprise`)** | Multi-cluster SLA, DORA Art. 28 exit escrow, PEPPOL BIS 3.0 PO / SEPA Instant (-1% rebate) | **Fixed-Firm Commercial** | [Commercial Deal-Room](https://syzygy-pqc.eu/?dealroom=commercial&pkg=aml-sanctions-verify&cliff=eic-aml-genius-jan&sku=syz-finint-tax-sandbox-mo) |
+| **Autonomous `x402` v2 API** | Pay-per-call Base Mainnet EURC/USDC or prepaid credits (`POST /api/x402/invoke/aml-sanctions-merkle-screen`) | **Micro-metered** | [`aml-sanctions-merkle-screen`](https://syzygy-pqc.eu/api/x402/invoke/aml-sanctions-merkle-screen) |
+
+- **Offline License Verification:** Pass `--license ./org.syzygy-lic.json` (or `SYZYGY_LICENSE`) for offline FIPS 204 ML-DSA-87 attestation badges in CI logs.
+- **Sovereign Portal & Security Contact:** [https://syzygy-pqc.eu](https://syzygy-pqc.eu/?dealroom=commercial) · `security@syzygy-pqc.eu` · Maintained by **Syzygy Holdings B.V.** (Netherlands · Standalone EU Entity).
+<!-- SYZYGY_W87_PLG_END -->
