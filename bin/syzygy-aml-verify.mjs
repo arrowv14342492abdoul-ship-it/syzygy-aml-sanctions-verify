@@ -8,17 +8,28 @@ import {
 } from './_syzygyLicenseClient.mjs';
 try {
   const __syzArgv = process.argv.slice(2);
-  const __syzJson = __syzArgv.includes('--json') || __syzArgv.includes('--sarif') || __syzArgv.some((a) => a.startsWith('--format=json') || a.startsWith('--format=sarif'));
+  const __syzJsonIdx = __syzArgv.indexOf('--json');
+  const __syzJsonStdout =
+    (__syzJsonIdx >= 0 && (__syzJsonIdx + 1 >= __syzArgv.length || __syzArgv[__syzJsonIdx + 1].startsWith('--'))) ||
+    __syzArgv.some((a) => a === '--format=json' || a === '--format=sarif');
   const __syzQuiet = __syzArgv.includes('--quiet') || process.env.SYZYGY_QUIET === '1';
   const __syzLic = __syzResolveLic(__syzArgv, process.env);
   if (__syzLic.present && __syzLic.certificate) {
     const __syzV = __syzVerifyLic(__syzLic.certificate, { crlObj: __syzLic.crl, env: process.env });
     const __syzBadge = __syzFmtBadge(__syzV);
-    if (__syzBadge && !__syzJson && !__syzQuiet) process.stderr.write(`${__syzBadge}\n`);
+    if (__syzBadge && !__syzJsonStdout && !__syzQuiet) process.stderr.write(`${__syzBadge}\n`);
   }
   process.on('exit', (code) => {
     try {
-      __syzEmitCta({ pkgSlug: 'aml-sanctions-verify', starterSkuId: 'syz-finint-tax-sandbox-mo', cliffSlug: 'eic-aml-genius-jan', quiet: __syzQuiet, jsonMode: __syzJson, exitCode: typeof code === 'number' ? code : 0 });
+      __syzEmitCta({
+        pkgSlug: 'aml-sanctions-verify',
+        starterSkuId: 'syz-finint-tax-sandbox-mo',
+        starterPriceLabel: '€399/mo',
+        cliffSlug: 'eic-aml-genius-jan',
+        quiet: __syzQuiet,
+        jsonMode: __syzJsonStdout,
+        exitCode: typeof code === 'number' ? code : 0,
+      });
     } catch {}
   });
 } catch {}
@@ -27,7 +38,7 @@ try {
  * @license
  * SPDX-License-Identifier: Apache-2.0
  *
- * CLI for @syzygy-pqc/aml-sanctions-verify@1.0.0 (`syzygy-aml-verify`).
+ * CLI for @syzygy-pqc/aml-sanctions-verify@1.1.0 (`syzygy-aml-verify`).
  * Commands: audit | selftest | rules | version
  * Exit codes: 0 (PASS), 2 (FAIL), 3 (WARN), 64 (CLI_USAGE_ERROR)
  */
@@ -45,13 +56,13 @@ import {
 } from '../src/index.mjs';
 
 function printHelp() {
-  console.log(`syzygy-aml-verify v${TOOL_VERSION} — Apache-2.0 Offline AML, Sanctions, UBO & Dual-PQC goAML Verifier (30 Rules)
+  console.log(`syzygy-aml-verify v${TOOL_VERSION} — Apache-2.0 Offline AML, Sanctions, UBO & Real Dual-PQC Verifier (30 Rules · 1 dep: @noble/post-quantum)
 
 Usage:
   syzygy-aml-verify selftest
   syzygy-aml-verify rules [--json]
   syzygy-aml-verify version
-  syzygy-aml-verify audit --bundle <path> [--profile <${VALID_PROFILES.join('|')}>] [--sarif <out>] [--cbom <out>] [--json <out>] [--strict]
+  syzygy-aml-verify audit --bundle <path> [--profile <${VALID_PROFILES.join('|')}>] [--sarif <out>] [--cbom <out>] [--json [<out>]] [--strict] [--license <file>] [--quiet]
 `);
 }
 
@@ -65,18 +76,34 @@ function parseFlags(args) {
   const flags = { strict: false, jsonFlag: false };
   for (let i = 0; i < args.length; i += 1) {
     const tok = args[i];
-    if (tok === '--strict') {
+    if (tok === '--strict' || tok === '--strict=true') {
       flags.strict = true;
+    } else if (tok === '--strict=false') {
+      flags.strict = false;
+    } else if (tok === '--quiet') {
+      flags.quiet = true;
+    } else if (tok === '--license' && i + 1 < args.length) {
+      flags.license = args[++i];
+    } else if (tok === '--crl' && i + 1 < args.length) {
+      flags.crl = args[++i];
     } else if (tok === '--json' && (i + 1 >= args.length || args[i + 1].startsWith('--'))) {
       flags.jsonFlag = true;
     } else if (tok === '--bundle' && i + 1 < args.length) {
       flags.bundle = args[++i];
+    } else if (tok.startsWith('--bundle=')) {
+      flags.bundle = tok.slice('--bundle='.length);
     } else if (tok === '--profile' && i + 1 < args.length) {
       flags.profile = args[++i];
+    } else if (tok.startsWith('--profile=')) {
+      flags.profile = tok.slice('--profile='.length);
     } else if (tok === '--sarif' && i + 1 < args.length) {
       flags.sarif = args[++i];
+    } else if (tok.startsWith('--sarif=')) {
+      flags.sarif = tok.slice('--sarif='.length);
     } else if (tok === '--cbom' && i + 1 < args.length) {
       flags.cbom = args[++i];
+    } else if (tok.startsWith('--cbom=')) {
+      flags.cbom = tok.slice('--cbom='.length);
     } else if (tok === '--json' && i + 1 < args.length) {
       flags.jsonOut = args[++i];
     } else if (tok === '--help' || tok === '-h') {
@@ -133,6 +160,10 @@ if (cmd === 'audit') {
     bundle = JSON.parse(readFileSync(resolve(flags.bundle), 'utf8'));
   } catch (err) {
     console.error(`ERROR: Failed to parse bundle JSON: ${err.message}`);
+    process.exit(64);
+  }
+  if (!bundle || typeof bundle !== 'object' || Array.isArray(bundle)) {
+    console.error('ERROR: Bundle root must be a JSON object.');
     process.exit(64);
   }
 

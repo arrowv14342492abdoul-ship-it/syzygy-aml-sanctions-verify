@@ -1,7 +1,7 @@
 {
   "name": "@syzygy-pqc/aml-sanctions-verify",
-  "version": "1.0.0",
-  "description": "Zero-dependency, €0 Forever Apache-2.0 Offline Verifier CLI & SDK for AML/Sanctions compliance: 30 deterministic rules (AML-001..AML-030) spanning Merkle-Delta sanctions whitelists, ISO 20022 pacs.008 & EU TFR IVMS101, cyclic Leontief UBO 50%-rule & OCDS/TED procurement checks, TBML/CHPL/Dark-STS physics, EU AMLR Art. 75 PET & GDPR Art. 22 HITL gates, 31 U.S.C. §5318(g)(2) anti-tipping-off, Division #19/#20 §6103 firewall, and Dual-PQC ML-DSA-87/SLH-DSA-256s goAML 5.x SAR court bundles.",
+  "version": "1.1.0",
+  "description": "€0 Forever Apache-2.0 Offline Verifier CLI & SDK for AML/Sanctions compliance (1 runtime dep: @noble/post-quantum for real FIPS 204 ML-DSA-87 + FIPS 205 SLH-DSA-SHAKE-256s verification): 30 deterministic rules (AML-001..AML-030) spanning Cyrillic/Arabic/Latin sanctions matching, Merkle-Delta CSTs, XXE-hardened ISO 20022 pacs.008 & goAML 5.x XML parsing, EU TFR Art. 14(1) IVMS101, cyclic Leontief UBO 50%-rule, TBML/CHPL/Dark-STS physics, 31 U.S.C. §5318(g)(2) recursive value anti-tipping-off, §6103 firewall, SARIF 2.1.0 & CycloneDX 1.6 CBOM.",
   "type": "module",
   "license": "Apache-2.0",
   "author": "Syzygy Holdings B.V. (Standalone EU Entity) & Syzygy Defense, Inc. (Standalone US Entity)",
@@ -30,7 +30,7 @@
     "NOTICE"
   ],
   "engines": {
-    "node": ">=18.0.0"
+    "node": ">=22.0.0"
   },
   "keywords": [
     "aml",
@@ -41,6 +41,7 @@
     "eu-amlr",
     "iso-20022",
     "pacs-008",
+    "xml-parser",
     "goaml",
     "fincen",
     "ubo",
@@ -54,16 +55,16 @@
     "ml-dsa-87",
     "slh-dsa-256s",
     "ml-kem-1024",
-    "goldilocks-stark",
     "sarif",
-    "cyclonedx",
-    "zero-dependency"
+    "cyclonedx"
   ],
   "scripts": {
     "test": "node --test test/amlSanctionsVerify.test.mjs",
     "selftest": "node bin/syzygy-aml-verify.mjs selftest"
   },
-  "dependencies": {},
+  "dependencies": {
+    "@noble/post-quantum": "^0.8.0"
+  },
   "publishConfig": {
     "access": "public"
   }

@@ -3,8 +3,9 @@
  * SPDX-License-Identifier: Apache-2.0
  *
  * Module E (AML-021..AML-025): Lawful PET Federation (AMLR Art. 75 / §314(b)),
- * GDPR Art. 22 HITL Gate, 31 U.S.C. §5318(g)(2) Anti-Tipping-Off Isolation,
+ * GDPR Art. 22 HITL Gate, 31 U.S.C. §5318(g)(2) Recursive Key+Value Anti-Tipping-Off Isolation,
  * Explainable Subgraph Motifs / EU AI Act / MRM, and Division #19 <-> #20 §6103 Firewall.
+ * All 5 rules fail closed on missing bundle sections.
  */
 
 import { scanTaxSecrecyMarkers, verifyNoSarOrPiiLeak } from '../crypto/piiTippingOffGuard.mjs';
@@ -32,41 +33,54 @@ export function evaluateModuleE(bundle) {
     const leakScan = verifyNoSarOrPiiLeak(pet.egressPayload ?? {});
     const errs = [];
     if (!VALID_PET_GATEWAYS.has(pet.statutoryGateway)) errs.push('MISSING_STATUTORY_PET_GATEWAY_LV6');
-    if (Number(pet.rawInnocentPiiBytes ?? 0) > 0 || leakScan.piiLeaks.length > 0) errs.push('RAW_INNOCENT_PII_EXPOSED_TMNL_FAILURE');
+    if (Number(pet.rawInnocentPiiBytes ?? 0) > 0 || leakScan.piiLeaks.length > 0 || leakScan.sarLeaks.length > 0) {
+      errs.push('RAW_INNOCENT_PII_OR_SAR_EXPOSED_TMNL_FAILURE');
+    }
     if (pet.teeAttestation?.vmplSplit !== true || pet.teeAttestation?.singleCcxPinned !== true) {
       errs.push('TEE_UNHARDENED_VMPL_OR_CCX_VETO_V7');
     }
     if (pet.teeAttestation?.safeTensorsOnly === false) errs.push('UNSAFE_MODEL_DESERIALIZATION_INSIDE_TEE');
     if (errs.length > 0) {
-      findings.push(makeFinding('AML-021', 'FAIL', `Cross-bank PET / TEE hardening check failed: ${errs.join(', ')}.`, { errs, piiLeaks: leakScan.piiLeaks }));
+      findings.push(makeFinding('AML-021', 'FAIL', `Cross-bank PET / TEE hardening check failed: ${errs.join(', ')}.`, { errs, piiLeaks: leakScan.piiLeaks, sarLeaks: leakScan.sarLeaks }));
     } else {
       findings.push(makeFinding('AML-021', 'PASS', `Lawful PET federation (${pet.statutoryGateway}) & hardened VMPL0/VMPL1 single-CCX TEE verified (0 B innocent PII).`));
     }
   }
 
-  // AML-022: GDPR Art. 22 Mandatory Human-in-the-Loop (HITL) Sign-Off Gate (LV4)
+  // AML-022: GDPR Art. 22 Mandatory Human-in-the-Loop (HITL) Sign-Off Gate (Fail-Closed)
   {
-    const d = g.adverseDisposition ?? {};
-    const adverseAction = d.actionType === 'PERMANENT_FREEZE' || d.actionType === 'ACCOUNT_TERMINATION' || d.actionType === 'ONBOARDING_REFUSAL';
-    if (adverseAction && (!d.humanReviewerId || !d.reviewedAtIso || !d.plainLanguageRationale || d.solelyAutomated === true)) {
-      findings.push(makeFinding('AML-022', 'FAIL', 'LV4 / GDPR Art. 22 breach: adverse customer action executed without signed human MLRO review & plain-language rationale.', { d }));
+    const d = g.adverseDisposition;
+    if (!d || typeof d !== 'object' || !d.actionType) {
+      findings.push(makeFinding('AML-022', 'FAIL', 'Missing petAndGovernance.adverseDisposition record for GDPR Art. 22 HITL verification.'));
     } else {
-      findings.push(makeFinding('AML-022', 'PASS', `GDPR Art. 22 HITL verified (action=${d.actionType ?? 'NONE'}, reviewer=${d.humanReviewerId ?? 'N/A'}).`));
+      const adverseAction =
+        d.actionType === 'PERMANENT_FREEZE' ||
+        d.actionType === 'ACCOUNT_TERMINATION' ||
+        d.actionType === 'ONBOARDING_REFUSAL';
+      if (adverseAction && (!d.humanReviewerId || !d.reviewedAtIso || !d.plainLanguageRationale || d.solelyAutomated === true)) {
+        findings.push(makeFinding('AML-022', 'FAIL', 'LV4 / GDPR Art. 22 breach: adverse customer action executed without signed human MLRO review & plain-language rationale.', { d }));
+      } else {
+        findings.push(makeFinding('AML-022', 'PASS', `GDPR Art. 22 HITL verified (action=${d.actionType}, reviewer=${d.humanReviewerId ?? 'N/A'}).`));
+      }
     }
   }
 
-  // AML-023: Absolute SAR Confidentiality & Anti-Tipping-Off Vault Isolation (LV3)
+  // AML-023: Absolute SAR Confidentiality & Anti-Tipping-Off Vault Isolation (Keys + Recursive Values, Fail-Closed)
   {
-    const egress = g.customerAndPeerEgress ?? {};
-    const scan = verifyNoSarOrPiiLeak(egress);
-    if (!scan.clean || scan.sarLeaks.length > 0) {
-      findings.push(makeFinding('AML-023', 'FAIL', `LV3 / 31 U.S.C. §5318(g)(2) tipping-off breach: restricted SAR/PII field(s) leaked into egress payload.`, scan));
+    const egress = g.customerAndPeerEgress;
+    if (!egress || typeof egress !== 'object' || Object.keys(egress).length === 0) {
+      findings.push(makeFinding('AML-023', 'FAIL', 'Missing petAndGovernance.customerAndPeerEgress sample payload for 31 U.S.C. §5318(g)(2) tipping-off scan.'));
     } else {
-      findings.push(makeFinding('AML-023', 'PASS', '31 U.S.C. §5318(g)(2) / AMLR Art. 73 anti-tipping-off egress isolation verified (0 leaked SAR/STR fields).'));
+      const scan = verifyNoSarOrPiiLeak(egress);
+      if (!scan.clean || scan.sarLeaks.length > 0) {
+        findings.push(makeFinding('AML-023', 'FAIL', `LV3 / 31 U.S.C. §5318(g)(2) tipping-off breach: restricted SAR/PII key or value leaked into egress payload.`, scan));
+      } else {
+        findings.push(makeFinding('AML-023', 'PASS', '31 U.S.C. §5318(g)(2) / AMLR Art. 73 recursive key+value anti-tipping-off egress isolation verified (0 leaks).'));
+      }
     }
   }
 
-  // AML-024: Explainable Subgraph Motif, Bounded 2-Hop Neighborhood & EU AI Act / MRM Gate (V3 / V4 / LV10)
+  // AML-024: Explainable Subgraph Motif, Bounded 2-Hop Neighborhood & EU AI Act / MRM Gate
   {
     const ml = g.mlExplainability ?? {};
     const errs = [];
@@ -86,30 +100,34 @@ export function evaluateModuleE(bundle) {
     }
   }
 
-  // AML-025: Division #19 <-> #20 Tax-Secrecy Judicial-Order Firewall & Dual-Entity Boundary (LV11 / LV12)
+  // AML-025: Division #19 <-> #20 Tax-Secrecy Judicial-Order Firewall & Dual-Entity Boundary (Keys + Values, Fail-Closed)
   {
-    const fw = g.statutoryFirewall ?? {};
-    const taxScan = scanTaxSecrecyMarkers(fw.crossDivisionPayload ?? {});
-    const errs = [];
-    if (taxScan.hasProtectedTaxData) {
-      const w = fw.judicialWarrant ?? {};
-      const validWarrant =
-        VALID_JUDICIAL_TAX_STATUTES.has(w.statute) &&
-        Number(w.ttlDays ?? 999) > 0 &&
-        Number(w.ttlDays ?? 999) <= 30 &&
-        w.dualMlDsa87QuorumSigned === true &&
-        Array.isArray(w.boundedSubjectUuids) &&
-        w.boundedSubjectUuids.length > 0;
-      if (!validWarrant) {
-        errs.push('STATUTORY_FIREWALL_BLOCKED_6103_DAC16_5318G2');
-      }
-    }
-    if (fw.commingledEuUsTenantKeys === true) errs.push('DUAL_ENTITY_FOCI_KEY_CONTAMINATION_LV11');
-    if (fw.publicDealRoomExposesHardwareOrEnclave === true) errs.push('PUBLIC_DEALROOM_OPSEC_BREACH_LV12');
-    if (errs.length > 0) {
-      findings.push(makeFinding('AML-025', 'FAIL', `Statutory cross-division / dual-entity firewall breached: ${errs.join(', ')}.`, { errs, taxMarkers: taxScan.matchedPaths }));
+    const fw = g.statutoryFirewall;
+    if (!fw || typeof fw !== 'object' || !fw.crossDivisionPayload || typeof fw.crossDivisionPayload !== 'object') {
+      findings.push(makeFinding('AML-025', 'FAIL', 'Missing petAndGovernance.statutoryFirewall.crossDivisionPayload for §6103/MAAC/DAC16 firewall check.'));
     } else {
-      findings.push(makeFinding('AML-025', 'PASS', 'Division #19 <-> #20 §6103/MAAC/DAC16 judicial-order firewall & standalone EU/US boundary verified.'));
+      const taxScan = scanTaxSecrecyMarkers(fw.crossDivisionPayload);
+      const errs = [];
+      if (taxScan.hasProtectedTaxData) {
+        const w = fw.judicialWarrant ?? {};
+        const validWarrant =
+          VALID_JUDICIAL_TAX_STATUTES.has(w.statute) &&
+          Number(w.ttlDays ?? 999) > 0 &&
+          Number(w.ttlDays ?? 999) <= 30 &&
+          w.dualMlDsa87QuorumSigned === true &&
+          Array.isArray(w.boundedSubjectUuids) &&
+          w.boundedSubjectUuids.length > 0;
+        if (!validWarrant) {
+          errs.push('STATUTORY_FIREWALL_BLOCKED_6103_DAC16_5318G2');
+        }
+      }
+      if (fw.commingledEuUsTenantKeys !== false) errs.push('DUAL_ENTITY_FOCI_KEY_CONTAMINATION_LV11');
+      if (fw.publicDealRoomExposesHardwareOrEnclave !== false) errs.push('PUBLIC_DEALROOM_OPSEC_BREACH_LV12');
+      if (errs.length > 0) {
+        findings.push(makeFinding('AML-025', 'FAIL', `Statutory cross-division / dual-entity firewall breached: ${errs.join(', ')}.`, { errs, taxMarkers: taxScan.matchedPaths }));
+      } else {
+        findings.push(makeFinding('AML-025', 'PASS', 'Division #19 <-> #20 §6103/MAAC/DAC16 recursive key+value judicial-order firewall & standalone EU/US boundary verified.'));
+      }
     }
   }
 

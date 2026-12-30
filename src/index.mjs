@@ -2,20 +2,34 @@
  * @license
  * SPDX-License-Identifier: Apache-2.0
  *
- * @syzygy-pqc/aml-sanctions-verify@1.0.0 — Zero-Dependency Apache-2.0 Offline Verifier
+ * @syzygy-pqc/aml-sanctions-verify@1.1.0 — Apache-2.0 Offline Verifier
+ * 1 Runtime Dependency: @noble/post-quantum@^0.8.0 (Real FIPS 204 ML-DSA-87 + FIPS 205 SLH-DSA-SHAKE-256s)
  * Division #19 · SYZ-AEGIS-FININT (Package #23 · €0 Forever)
  */
 
 import { createHash } from 'node:crypto';
 import {
   computeDualFamilyDigests,
+  computeGoldilocksReceiptCommitment,
   computeMerkleDeltaCstHash,
   FIPS_203_ML_KEM_1024_CT_BYTES,
+  FIPS_204_ML_DSA_87_PK_BYTES,
   FIPS_204_ML_DSA_87_SIG_BYTES,
+  FIPS_205_SLH_DSA_256S_PK_BYTES,
   FIPS_205_SLH_DSA_256S_SIG_BYTES,
   GOLDILOCKS_PRIME,
+  isHexOfByteLength,
+  signMlDsa87Deterministic,
+  verifyMlDsa87Signature,
   verifySha3MerklePath,
+  verifySlhDsa256sSignature,
 } from './crypto/dualPqcVerify.mjs';
+import {
+  GOLDEN_ARCHIVAL_MERKLE_ROOT_HEX,
+  GOLDEN_ARCHIVAL_SIBLING_HEX,
+  GOLDEN_SLH_DSA_256S_PUBLIC_KEY_B64,
+  GOLDEN_SLH_DSA_256S_SIGNATURE_B64,
+} from './crypto/goldenSlhDsaFixture.mjs';
 import {
   detectPromptInjection,
   scanTaxSecrecyMarkers,
@@ -37,6 +51,11 @@ import {
   verifyIso6346Container,
 } from './math/physicsBounds.mjs';
 import { computeDualClassVotingShare, computeShapleyShubikIndices } from './math/shapleyShubik.mjs';
+import {
+  parseGoAmlOrFinCenXml,
+  parseIso20022Pacs008Xml,
+  parseXmlSafe,
+} from './parsers/xmlSafeParser.mjs';
 import { RULE_META_BY_ID, RULES_CATALOG, VALID_PROFILES } from './rules/catalog.mjs';
 import { canonicalizeSanctionsName, evaluateModuleA } from './rules/moduleA_sanctions.mjs';
 import { evaluateModuleB } from './rules/moduleB_payments.mjs';
@@ -45,11 +64,23 @@ import { CHPL_50_HS6_CODES, evaluateModuleD } from './rules/moduleD_tbmlCrypto.m
 import { evaluateModuleE } from './rules/moduleE_petGovernance.mjs';
 import { evaluateModuleF } from './rules/moduleF_pqcVault.mjs';
 
-export const TOOL_VERSION = '1.0.0';
+export const TOOL_VERSION = '1.1.0';
+
+let cachedGoldenMlDsa = null;
+
+function getGoldenMlDsaForDigest(digestHex) {
+  if (cachedGoldenMlDsa && cachedGoldenMlDsa.digestHex === digestHex) {
+    return cachedGoldenMlDsa;
+  }
+  const signed = signMlDsa87Deterministic(digestHex, 0x42);
+  cachedGoldenMlDsa = { digestHex, ...signed };
+  return cachedGoldenMlDsa;
+}
 
 /**
  * Build a deterministic, synthetically generated, 100%-PASS golden reference bundle
- * exercising all 30 statutory, mathematical, physics, privacy, and Dual-PQC rules.
+ * with REAL cryptographic FIPS 204 ML-DSA-87 + SHA3-512 Merkle + FIPS 205 SLH-DSA-SHAKE-256s proofs
+ * and real ISO 20022 pacs.008 & UNODC goAML 5.x XML documents.
  */
 export function buildGoldenReferenceBundle() {
   const listVersion = '2026.12.25';
@@ -59,6 +90,29 @@ export function buildGoldenReferenceBundle() {
   const mediaSnapshot =
     'Official Gazette 2026-11-16: Subject X was charged in preliminary inquiry (unadjudicated).';
   const mediaSha256 = createHash('sha256').update(mediaSnapshot, 'utf8').digest('hex');
+
+  const pacs008Xml = [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<Document xmlns="urn:iso:std:iso:20022:tech:xsd:pacs.008.001.08">',
+    '  <FIToFICstmrCdtTrf>',
+    '    <CdtTrfTxInf>',
+    '      <PmtId><UETR>97ed4827-7b6f-4491-a06f-b548d5a7512d</UETR></PmtId>',
+    '      <Dbtr>',
+    '        <Nm>Rotterdam Marine Parts B.V.</Nm>',
+    '        <PstlAdr><StrtNm>Waalhaven Zuidzijde 42</StrtNm><PstCd>3089 JH</PstCd><TwnNm>Amsterdam</TwnNm><Ctry>NL</Ctry></PstlAdr>',
+    '        <Id><OrgId><LEI>5493001KJTIIGC8Y1R12</LEI></OrgId></Id>',
+    '      </Dbtr>',
+    '      <Cdtr>',
+    '        <Nm>Antwerp Industrial Valves N.V.</Nm>',
+    '        <Id><OrgId><LEI>5493001KJTIIGC8Y1R12</LEI></OrgId></Id>',
+    '      </Cdtr>',
+    '      <UltmtDbtr><Nm>Rotterdam Marine Parts B.V.</Nm></UltmtDbtr>',
+    '      <UltmtCdtr><Nm>Antwerp Industrial Valves N.V.</Nm></UltmtCdtr>',
+    '      <RmtInf><Ustrd>INV-2026-8841 STANDARD HYDRAULIC VALVES</Ustrd></RmtInf>',
+    '    </CdtTrfTxInf>',
+    '  </FIToFICstmrCdtTrf>',
+    '</Document>',
+  ].join('\n');
 
   const goAmlXml = [
     '<report>',
@@ -73,13 +127,28 @@ export function buildGoldenReferenceBundle() {
     '</report>',
   ].join('\n');
   const goAmlDigests = computeDualFamilyDigests(goAmlXml);
+  const mlDsaGolden = getGoldenMlDsaForDigest(goAmlDigests.sha3_512Hex);
+
+  const traceCommitmentHex = createHash('sha3-512').update('SYZYGY_TRACE_GOLDILOCKS_V1').digest('hex');
+  const friRootHex = createHash('sha3-512').update('SYZYGY_FRI_ROOT_64Q_V1').digest('hex');
+  const starkProofBase = {
+    fieldPrime: GOLDILOCKS_PRIME.toString(),
+    friQueries: 64,
+    soundnessBits: 128,
+    verifyLatencyMs: 0.848,
+    trustedSetupRequired: false,
+    traceCommitmentHex,
+    friRootHex,
+  };
+  const starkCommitment = computeGoldilocksReceiptCommitment(starkProofBase);
 
   return {
-    schemaVersion: 'syzygy-aml-bundle-v1',
+    schemaVersion: 'syzygy-aml-bundle-v1.1',
     sanctions: {
       canonicalWatchlist: ['VTB BANK', 'SBERBANK', 'HUIONE GROUP'],
       screeningProbes: [
         { queryName: 'VTB \u0392ank OOO', matched: true },
+        { queryName: '\u0421\u0431\u0435\u0440\u0431\u0430\u043D\u043A', matched: true },
         { queryName: 'VTB Logistics GmbH', matched: false },
       ],
       currentListVersion: listVersion,
@@ -139,14 +208,8 @@ export function buildGoldenReferenceBundle() {
     },
     payments: {
       iso20022: {
-        uetr: '97ed4827-7b6f-4491-a06f-b548d5a7512d',
-        debtorLei: '5493001KJTIIGC8Y1R12',
-        creditorLei: '5493001KJTIIGC8Y1R12',
-        structuredPstlAdr: { townName: 'Amsterdam', country: 'NL' },
-        ultmtDbtr: 'Rotterdam Marine Parts B.V.',
-        ultmtCdtr: 'Antwerp Industrial Valves N.V.',
+        rawXml: pacs008Xml,
         upstreamOriginatorPresent: true,
-        rmtInf: 'INV-2026-8841 STANDARD HYDRAULIC VALVES',
       },
       sepaInstant: {
         screeningBudgetMs: 32.0,
@@ -164,11 +227,13 @@ export function buildGoldenReferenceBundle() {
       travelRuleIvms101: {
         originatorName: 'Alice Jansen',
         originatorAccount: '0x71C7656EC7ab88b098defB751B7401B5f6d8976F',
+        originatorAddress: 'Keizersgracht 120, 1015 CX Amsterdam, NL',
+        originatingVaspLei: '5493001KJTIIGC8Y1R12',
         beneficiaryName: 'Bram de Vries',
         beneficiaryAccount: '0x2546BcD3c84621e976D8185a91A922aE77ECEc30',
         selfHostedWallet: true,
         amountEur: 4500,
-        cryptographicOwnershipProof: 'eip191-sig-verified-2026-12-25',
+        cryptographicOwnershipProof: `eip191:${'a1'.repeat(65)}`,
         counterpartyEntropyBits: 3.2,
         passThrough30mPct: 18,
         nestedVaspHold: false,
@@ -176,6 +241,7 @@ export function buildGoldenReferenceBundle() {
     },
     uboAndCorruption: {
       cyclicGraph: {
+        thresholdRegime: 'US_OFAC',
         directSanctioned: [0.42, 0.30, 0.00],
         crossHoldingsMatrixA: [
           [0.00, 0.00, 0.38],
@@ -320,19 +386,26 @@ export function buildGoldenReferenceBundle() {
         inlineSigningMode: 'PER_TX_ML_DSA_87',
         inlineAlgorithm: 'FIPS-204-ML-DSA-87',
         inlineSignatureBytes: FIPS_204_ML_DSA_87_SIG_BYTES,
+        inlineSignedDigestHex: goAmlDigests.sha3_512Hex,
+        inlinePublicKeyB64: mlDsaGolden.publicKeyB64,
+        inlineSignatureB64: mlDsaGolden.signatureB64,
         archivalMode: 'MERKLE_BATCHED_ARCHIVAL',
         archivalAlgorithm: 'FIPS-205-SLH-DSA-256s',
         archivalSignatureBytes: FIPS_205_SLH_DSA_256S_SIG_BYTES,
+        archivalMerkleRootHex: GOLDEN_ARCHIVAL_MERKLE_ROOT_HEX,
+        archivalMerklePath: [{ siblingHex: GOLDEN_ARCHIVAL_SIBLING_HEX, position: 'right' }],
+        archivalPublicKeyB64: GOLDEN_SLH_DSA_256S_PUBLIC_KEY_B64,
+        archivalSignatureB64: GOLDEN_SLH_DSA_256S_SIGNATURE_B64,
       },
       kemAlgorithm: 'FIPS-203-ML-KEM-1024',
       kemCiphertextBytes: FIPS_203_ML_KEM_1024_CT_BYTES,
+      kemCiphertextHex: 'ab'.repeat(FIPS_203_ML_KEM_1024_CT_BYTES),
       aeadAlgorithm: 'AES-256-GCM',
+      aeadIvHex: '11'.repeat(12),
+      aeadTagHex: '22'.repeat(16),
       goldilocksStarkProof: {
-        fieldPrime: GOLDILOCKS_PRIME.toString(),
-        friQueries: 64,
-        soundnessBits: 128,
-        verifyLatencyMs: 0.848,
-        trustedSetupRequired: false,
+        ...starkProofBase,
+        commitmentSha3_512Hex: starkCommitment,
       },
       aegisHsm: {
         nvmRootSeedBytes: 0,
@@ -347,10 +420,12 @@ export function buildGoldenReferenceBundle() {
 
 /**
  * Execute all applicable deterministic AML/Sanctions rules for the chosen profile.
- * @param {Record<string, any>} bundle
- * @param {{ profile?: string, strict?: boolean }} [options]
+ * Strictly fail-closed on empty `{}` or non-object bundles (0 silent passes on `{}`).
  */
 export function auditAmlBundle(bundle, options = {}) {
+  if (!bundle || typeof bundle !== 'object' || Array.isArray(bundle)) {
+    throw new Error('INVALID_BUNDLE: Bundle must be a non-null JSON object.');
+  }
   const profile = options.profile ?? 'all';
   if (!VALID_PROFILES.includes(profile)) {
     throw new Error(`INVALID_PROFILE: ${profile}. Valid profiles: ${VALID_PROFILES.join(', ')}`);
@@ -411,17 +486,20 @@ export function auditAmlBundle(bundle, options = {}) {
 }
 
 /**
- * Run built-in offline self-test verifying 30/30 golden PASS + critical veto rejections.
+ * Run built-in offline self-test verifying 30/30 golden PASS (real ML-DSA-87 + SLH-DSA-SHAKE-256s),
+ * 0/30 silent passes on empty `{}`, and critical veto rejections.
  */
 export function runSelfTest() {
   const golden = buildGoldenReferenceBundle();
   const goldenReport = auditAmlBundle(golden, { profile: 'all', strict: true });
 
-  // Mutate a clone with 3 flagship adversarial vetoes (V1 pure-FHE, V5 per-tx SLH-DSA, V6 stale CST)
+  const emptyReport = auditAmlBundle({}, { profile: 'all', strict: true });
+
   const hostile = structuredClone(golden);
   hostile.sanctions.suppressionTokens[0].permanentWhitelist = true;
   hostile.payments.realtimePetConfig.petMode = 'PURE_FHE_INLINE';
-  hostile.pqcVault.twoTierSigning.inlineSigningMode = 'PER_TX_SLH_DSA_256S';
+  hostile.pqcVault.twoTierSigning.inlineSignatureB64 = Buffer.from(new Uint8Array(FIPS_204_ML_DSA_87_SIG_BYTES)).toString('base64');
+  hostile.petAndGovernance.customerAndPeerEgress.note = 'Filed SAR-FINCEN-202699 for NL91ABNA0417164300';
   const hostileReport = auditAmlBundle(hostile, { profile: 'all', strict: true });
 
   const hostileFailedIds = new Set(hostileReport.findings.filter((f) => f.status === 'FAIL').map((f) => f.ruleId));
@@ -429,14 +507,19 @@ export function runSelfTest() {
     goldenReport.totalRules === 30 &&
     goldenReport.passedCount === 30 &&
     goldenReport.failedCount === 0 &&
+    emptyReport.passedCount === 0 &&
+    emptyReport.failedCount === 30 &&
     hostileFailedIds.has('AML-002') &&
     hostileFailedIds.has('AML-009') &&
+    hostileFailedIds.has('AML-023') &&
     hostileFailedIds.has('AML-027');
 
   return {
     ok,
+    toolVersion: TOOL_VERSION,
     goldenPassed: goldenReport.passedCount,
     goldenTotal: goldenReport.totalRules,
+    emptyBundlePassed: emptyReport.passedCount,
     hostileCaught: [...hostileFailedIds],
     reportSha3_512Prefix: goldenReport.reportDigests.sha3_512Hex.slice(0, 24),
   };
@@ -446,7 +529,9 @@ export {
   CHPL_50_HS6_CODES,
   C_FIBER_KM_PER_MS,
   FIPS_203_ML_KEM_1024_CT_BYTES,
+  FIPS_204_ML_DSA_87_PK_BYTES,
   FIPS_204_ML_DSA_87_SIG_BYTES,
+  FIPS_205_SLH_DSA_256S_PK_BYTES,
   FIPS_205_SLH_DSA_256S_SIG_BYTES,
   GOLDILOCKS_PRIME,
   ISO_CONTAINER_LIMITS,
@@ -457,6 +542,7 @@ export {
   computeArchimedesDarkStsTonnes,
   computeDualClassVotingShare,
   computeDualFamilyDigests,
+  computeGoldilocksReceiptCommitment,
   computeGnssCircularKinematics,
   computeHawkesPeakIntensity,
   computeMerkleDeltaCstHash,
@@ -465,13 +551,20 @@ export {
   computeShapleyShubikIndices,
   detectPromptInjection,
   estimateSpectralRadius,
+  isHexOfByteLength,
+  parseGoAmlOrFinCenXml,
+  parseIso20022Pacs008Xml,
+  parseXmlSafe,
   scanTaxSecrecyMarkers,
+  signMlDsa87Deterministic,
   solveCyclicLeontief,
   toCycloneDx16Cbom,
   toSarif210,
   verifyImoNumber,
   verifyIso17442Lei,
   verifyIso6346Container,
+  verifyMlDsa87Signature,
   verifyNoSarOrPiiLeak,
   verifySha3MerklePath,
+  verifySlhDsa256sSignature,
 };

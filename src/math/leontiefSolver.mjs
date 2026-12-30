@@ -4,29 +4,39 @@
  *
  * Exact Cyclic Leontief Ownership Solver:
  *   Solves (I - A) x = b  (equivalently x = (I - A)^-1 b) via Gaussian elimination
- *   with partial pivoting, estimates spectral radius rho(A) via power iteration,
+ *   with partial pivoting, enforces column/row ownership conservation (<= 1.0),
+ *   estimates spectral radius rho(A) via power iteration + Gershgorin bound,
  *   and computes exact infinity-norm residual ||(I - A)x - b||_inf.
  */
 
 /**
  * Estimate dominant spectral radius rho(A) for non-negative cross-holding matrix A
- * using power iteration plus exact column/row Gershgorin upper bound fallback.
- * @param {number[][]} matrixA
- * @returns {number}
+ * using power iteration, cyclic power-root growth, and Gershgorin upper-bound cross-check.
  */
 export function estimateSpectralRadius(matrixA) {
   const n = matrixA.length;
   if (n === 0) return 0;
 
-  // Check if A is strictly nilpotent / all-zero
   let maxEntry = 0;
+  let maxRowSum = 0;
+  let maxColSum = 0;
+  const colSums = new Array(n).fill(0);
   for (let i = 0; i < n; i += 1) {
+    let rowSum = 0;
     for (let j = 0; j < n; j += 1) {
       const v = Math.abs(matrixA[i][j] ?? 0);
       if (v > maxEntry) maxEntry = v;
+      rowSum += v;
+      colSums[j] += v;
     }
+    if (rowSum > maxRowSum) maxRowSum = rowSum;
+  }
+  for (let j = 0; j < n; j += 1) {
+    if (colSums[j] > maxColSum) maxColSum = colSums[j];
   }
   if (maxEntry === 0) return 0;
+
+  const gershgorinUpperBound = Math.min(maxRowSum, maxColSum);
 
   let v = new Array(n).fill(1 / Math.sqrt(n));
   let rho = 0;
@@ -44,16 +54,15 @@ export function estimateSpectralRadius(matrixA) {
     norm = Math.sqrt(norm);
     if (norm < 1e-15) return 0;
 
-    // Rayleigh quotient v^T A v
     let rayleigh = 0;
     for (let i = 0; i < n; i += 1) rayleigh += v[i] * w[i];
     rho = Math.abs(rayleigh);
     for (let i = 0; i < n; i += 1) v[i] = w[i] / norm;
   }
 
-  // Also compute exact geometric mean of 3-step growth in case of cyclic permutation matrix
   let u = new Array(n).fill(1);
-  for (let step = 0; step < Math.max(n * 4, 24); step += 1) {
+  const steps = Math.max(n * 4, 24);
+  for (let step = 0; step < steps; step += 1) {
     const next = new Array(n).fill(0);
     for (let i = 0; i < n; i += 1) {
       let s = 0;
@@ -63,22 +72,17 @@ export function estimateSpectralRadius(matrixA) {
     u = next;
   }
   const uSum = u.reduce((a, b) => a + b, 0);
-  const steps = Math.max(n * 4, 24);
   const powerRoot = uSum > 0 ? Math.pow(uSum / n, 1 / steps) : 0;
-  return Math.max(rho, powerRoot);
+
+  // Spectral radius never exceeds Gershgorin upper bound min(||A||_inf, ||A||_1)
+  return Math.min(gershgorinUpperBound, Math.max(rho, powerRoot));
 }
 
 /**
  * Solve (I - A) x = b via Gaussian elimination with partial pivoting.
- * @param {number[][]} matrixA - n x n cross-holdings matrix (fractional 0..1)
- * @param {number[]} directB - length-n direct sanctioned share vector (fractional 0..1)
- * @returns {{
- *   convergent: boolean,
- *   spectralRadius: number,
- *   integratedShares: number[],
- *   maxResidualInf: number,
- *   errorCode?: string
- * }}
+ * Enforces ownership conservation: total direct + inter-company equity assigned to any entity
+ * (row sum sum_j A[i][j] + b[i]) and total equity issued by any entity (col sum sum_i A[i][j])
+ * must satisfy physical <= 100% bounds (1.0 + 1e-9).
  */
 export function solveCyclicLeontief(matrixA, directB) {
   if (!Array.isArray(matrixA) || !Array.isArray(directB) || matrixA.length === 0 || matrixA.length !== directB.length) {
@@ -100,6 +104,8 @@ export function solveCyclicLeontief(matrixA, directB) {
       errorCode: 'MATRIX_EXCEEDS_64_NODE_BOUND',
     };
   }
+
+  const colSums = new Array(n).fill(0);
   for (let i = 0; i < n; i += 1) {
     if (!Array.isArray(matrixA[i]) || matrixA[i].length !== n) {
       return {
@@ -110,6 +116,16 @@ export function solveCyclicLeontief(matrixA, directB) {
         errorCode: 'NON_SQUARE_MATRIX',
       };
     }
+    if (!Number.isFinite(directB[i]) || directB[i] < 0 || directB[i] > 1) {
+      return {
+        convergent: false,
+        spectralRadius: Number.POSITIVE_INFINITY,
+        integratedShares: [],
+        maxResidualInf: Number.POSITIVE_INFINITY,
+        errorCode: 'INVALID_DIRECT_SHARE_VECTOR',
+      };
+    }
+    let rowSum = directB[i];
     for (let j = 0; j < n; j += 1) {
       const entry = matrixA[i][j];
       if (!Number.isFinite(entry) || entry < 0 || entry > 1) {
@@ -121,14 +137,27 @@ export function solveCyclicLeontief(matrixA, directB) {
           errorCode: 'INVALID_OWNERSHIP_ENTRY',
         };
       }
+      rowSum += entry;
+      colSums[j] += entry;
     }
-    if (!Number.isFinite(directB[i]) || directB[i] < 0 || directB[i] > 1) {
+    if (rowSum > 1 + 1e-9) {
       return {
         convergent: false,
         spectralRadius: Number.POSITIVE_INFINITY,
         integratedShares: [],
         maxResidualInf: Number.POSITIVE_INFINITY,
-        errorCode: 'INVALID_DIRECT_SHARE_VECTOR',
+        errorCode: 'OWNERSHIP_ROW_SUM_EXCEEDS_100_PCT',
+      };
+    }
+  }
+  for (let j = 0; j < n; j += 1) {
+    if (colSums[j] > 1 + 1e-9) {
+      return {
+        convergent: false,
+        spectralRadius: Number.POSITIVE_INFINITY,
+        integratedShares: [],
+        maxResidualInf: Number.POSITIVE_INFINITY,
+        errorCode: 'OWNERSHIP_COL_SUM_EXCEEDS_100_PCT',
       };
     }
   }
@@ -144,7 +173,6 @@ export function solveCyclicLeontief(matrixA, directB) {
     };
   }
 
-  // Build augmented matrix [I - A | b]
   const M = Array.from({ length: n }, (_, i) => {
     const row = new Array(n + 1);
     for (let j = 0; j < n; j += 1) {
@@ -192,21 +220,30 @@ export function solveCyclicLeontief(matrixA, directB) {
 
   const x = M.map((row) => row[n]);
 
-  // Exact infinity-norm conservation residual ||(I - A)x - b||_inf
+  if (x.some((v) => !Number.isFinite(v) || v < -1e-12 || v > 1 + 1e-9)) {
+    return {
+      convergent: false,
+      spectralRadius,
+      integratedShares: [],
+      maxResidualInf: Number.POSITIVE_INFINITY,
+      errorCode: 'INTEGRATED_SHARE_OUT_OF_BOUNDS',
+    };
+  }
+
   let maxResidualInf = 0;
   for (let i = 0; i < n; i += 1) {
     let lhs = 0;
     for (let j = 0; j < n; j += 1) {
       lhs += ((i === j ? 1 : 0) - matrixA[i][j]) * x[j];
     }
-    const err = Math.abs(lhs - directB[i]);
-    if (err > maxResidualInf) maxResidualInf = err;
+    const res = Math.abs(lhs - directB[i]);
+    if (res > maxResidualInf) maxResidualInf = res;
   }
 
   return {
     convergent: true,
     spectralRadius: Number(spectralRadius.toFixed(6)),
-    integratedShares: x,
+    integratedShares: x.map((v) => Math.max(0, Math.min(1, v))),
     maxResidualInf,
   };
 }

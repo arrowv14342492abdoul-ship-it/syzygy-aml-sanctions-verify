@@ -2,9 +2,10 @@
  * @license
  * SPDX-License-Identifier: Apache-2.0
  *
- * Module F (AML-026..AML-030): goAML 5.x / FinCEN Dual-Hash Court Vault,
- * Two-Tier PQC Signing (V5), ML-KEM-1024 HNDL Vault, Goldilocks 64-Query FRI STARK &
- * Aegis Volatile-PUF HSM Cryo-Tamper Bounds (Rule 12).
+ * Module F (AML-026..AML-030): Real XXE-Safe goAML 5.x / FinCEN XML + SHA-512||SHA3-512 Court Vault,
+ * REAL @noble/post-quantum FIPS 204 ML-DSA-87 + SHA3-512 Merkle Path + FIPS 205 SLH-DSA-SHAKE-256s
+ * Verification (V5), ML-KEM-1024 HNDL Vault, Deterministic Goldilocks Receipt Commitment &
+ * Aegis Volatile-PUF HSM Cryo-Tamper Bounds.
  */
 
 import {
@@ -13,37 +14,44 @@ import {
   FIPS_205_SLH_DSA_256S_SIG_BYTES,
   GOLDILOCKS_PRIME,
   computeDualFamilyDigests,
+  computeGoldilocksReceiptCommitment,
+  isHexOfByteLength,
+  verifyMlDsa87Signature,
+  verifySha3MerklePath,
+  verifySlhDsa256sSignature,
 } from '../crypto/dualPqcVerify.mjs';
+import { parseGoAmlOrFinCenXml } from '../parsers/xmlSafeParser.mjs';
 import { makeFinding } from './catalog.mjs';
 
 export function evaluateModuleF(bundle) {
   const v = bundle.pqcVault ?? {};
   const findings = [];
 
-  // AML-026: goAML 5.x / FinCEN XML Schema & SHA-512||SHA3-512 Exhibit Integrity Check
+  // AML-026: Real XXE-Hardened goAML 5.x / FinCEN XML Tree & SHA-512||SHA3-512 Exhibit Integrity Check
+  let exhibitSha3Hex = null;
   {
     const sar = v.goAmlExhibit ?? {};
     const xml = String(sar.xmlPayload ?? '');
-    const hasGoAmlTags =
-      xml.includes('<report>') &&
-      xml.includes('<transaction>') &&
-      xml.includes('<t_from_my_client>') &&
-      xml.includes('<t_to_my_client>');
-    const hasFinCenTags = xml.includes('<EFilingBatchXML') && xml.includes('<Activity>');
+    const parsedXml = parseGoAmlOrFinCenXml(xml);
     const digests = computeDualFamilyDigests(xml);
+    exhibitSha3Hex = digests.sha3_512Hex;
     const errs = [];
-    if (!hasGoAmlTags && !hasFinCenTags) errs.push('INVALID_GOAML_OR_FINCEN_XML_SCHEMA');
-    if (sar.sha512Hex?.toLowerCase() !== digests.sha512Hex) errs.push('SHA512_EXHIBIT_TAMPER_DETECTED');
-    if (sar.sha3_512Hex?.toLowerCase() !== digests.sha3_512Hex) errs.push('SHA3_512_EXHIBIT_TAMPER_DETECTED');
+    if (!parsedXml.ok) errs.push(`INVALID_GOAML_OR_FINCEN_XML:${parsedXml.error}`);
+    if (!isHexOfByteLength(sar.sha512Hex, 64) || sar.sha512Hex.toLowerCase() !== digests.sha512Hex) {
+      errs.push('SHA512_EXHIBIT_TAMPER_DETECTED');
+    }
+    if (!isHexOfByteLength(sar.sha3_512Hex, 64) || sar.sha3_512Hex.toLowerCase() !== digests.sha3_512Hex) {
+      errs.push('SHA3_512_EXHIBIT_TAMPER_DETECTED');
+    }
 
     if (errs.length > 0) {
       findings.push(makeFinding('AML-026', 'FAIL', `Courtroom SAR exhibit integrity failed: ${errs.join(', ')}.`, { errs, expectedSha3Prefix: digests.sha3_512Hex.slice(0, 16) }));
     } else {
-      findings.push(makeFinding('AML-026', 'PASS', `goAML 5.x / FinCEN XML schema & dual-family SHA-512||SHA3-512 exhibit digest verified (${digests.sha3_512Hex.slice(0, 16)}...).`));
+      findings.push(makeFinding('AML-026', 'PASS', `${parsedXml.schemaType} XML tree & dual-family SHA-512||SHA3-512 exhibit digest verified (${digests.sha3_512Hex.slice(0, 16)}...).`));
     }
   }
 
-  // AML-027: Two-Tier PQC Signing Verification (Enforces Veto V5)
+  // AML-027: REAL Cryptographic Two-Tier PQC Verification (@noble/post-quantum ML-DSA-87 + SHA3-512 Merkle + SLH-DSA-SHAKE-256s)
   {
     const sig = v.twoTierSigning ?? {};
     const errs = [];
@@ -60,26 +68,59 @@ export function evaluateModuleF(bundle) {
     ) {
       errs.push('INVALID_ARCHIVAL_MERKLE_SLH_DSA_256S_29792B');
     }
+
+    // Real cryptographic ML-DSA-87 signature verification over exhibit SHA3-512 digest
+    const signedInlineMsg = sig.inlineSignedDigestHex ?? exhibitSha3Hex;
+    const mlRes = verifyMlDsa87Signature(signedInlineMsg, sig.inlineSignatureB64 ?? sig.inlineSignatureHex, sig.inlinePublicKeyB64 ?? sig.inlinePublicKeyHex);
+    if (!mlRes.valid) {
+      errs.push(`INLINE_ML_DSA_87_CRYPTO_VERIFY_FAILED:${mlRes.reason}`);
+    }
+
+    // Real SHA3-512 Merkle inclusion verification from exhibit leaf -> archival Merkle root
+    const merkleRootHex = sig.archivalMerkleRootHex;
+    const merklePath = sig.archivalMerklePath;
+    const merkleOk = verifySha3MerklePath(exhibitSha3Hex, merklePath, merkleRootHex);
+    if (!merkleOk) {
+      errs.push('ARCHIVAL_SHA3_512_MERKLE_PATH_INVALID');
+    }
+
+    // Real cryptographic SLH-DSA-SHAKE-256s signature verification over archival Merkle root
+    const slhRes = verifySlhDsa256sSignature(merkleRootHex, sig.archivalSignatureB64 ?? sig.archivalSignatureHex, sig.archivalPublicKeyB64 ?? sig.archivalPublicKeyHex);
+    if (!slhRes.valid) {
+      errs.push(`ARCHIVAL_SLH_DSA_256S_CRYPTO_VERIFY_FAILED:${slhRes.reason}`);
+    }
+
     if (errs.length > 0) {
-      findings.push(makeFinding('AML-027', 'FAIL', `Two-tier PQC signing violation: ${errs.join(', ')}.`, { errs }));
+      findings.push(makeFinding('AML-027', 'FAIL', `Two-tier PQC cryptographic verification failed: ${errs.join(', ')}.`, { errs }));
     } else {
-      findings.push(makeFinding('AML-027', 'PASS', 'Two-Tier PQC signing verified: FIPS-204 ML-DSA-87 (4,627 B) inline + Merkle-batched FIPS-205 SLH-DSA-256s (29,792 B) archival.'));
+      findings.push(makeFinding('AML-027', 'PASS', 'Real @noble/post-quantum Two-Tier PQC verified: FIPS-204 ML-DSA-87 (4,627 B) + SHA3-512 Merkle inclusion + FIPS-205 SLH-DSA-SHAKE-256s (29,792 B).'));
     }
   }
 
-  // AML-028: FIPS 203 ML-KEM-1024 HNDL Protection for SAR & Whistleblower Vaults
+  // AML-028: FIPS 203 ML-KEM-1024 HNDL Protection for SAR & Whistleblower Vaults (Real Ciphertext/Tag/IV Length Checks)
   {
     const kemAlg = String(v.kemAlgorithm ?? '');
     const kemCt = Number(v.kemCiphertextBytes ?? 0);
     const aead = String(v.aeadAlgorithm ?? '');
-    if (kemAlg !== 'FIPS-203-ML-KEM-1024' || kemCt !== FIPS_203_ML_KEM_1024_CT_BYTES || aead !== 'AES-256-GCM') {
-      findings.push(makeFinding('AML-028', 'FAIL', `HNDL classical-only or weak archive rejected (kem=${kemAlg || 'NONE'}, ctBytes=${kemCt}, aead=${aead || 'NONE'}). Require FIPS-203-ML-KEM-1024 (1,568 B) + AES-256-GCM.`));
+    const hasCtBytes = isHexOfByteLength(v.kemCiphertextHex, FIPS_203_ML_KEM_1024_CT_BYTES);
+    const hasIv = isHexOfByteLength(v.aeadIvHex, 12);
+    const hasTag = isHexOfByteLength(v.aeadTagHex, 16);
+    if (
+      kemAlg !== 'FIPS-203-ML-KEM-1024' ||
+      kemCt !== FIPS_203_ML_KEM_1024_CT_BYTES ||
+      aead !== 'AES-256-GCM' ||
+      !hasCtBytes ||
+      !hasIv ||
+      !hasTag
+    ) {
+      findings.push(makeFinding('AML-028', 'FAIL', `HNDL archive envelope invalid (kem=${kemAlg || 'NONE'}, ctBytes=${kemCt}, validCtHex=${hasCtBytes}, validIv=${hasIv}, validTag=${hasTag}, aead=${aead || 'NONE'}). Require FIPS-203-ML-KEM-1024 (1,568 B hex) + AES-256-GCM (12 B IV + 16 B tag).`));
     } else {
-      findings.push(makeFinding('AML-028', 'PASS', 'FIPS-203 ML-KEM-1024 (1,568 B) + AES-256-GCM HNDL SAR/whistleblower archive encryption verified.'));
+      findings.push(makeFinding('AML-028', 'PASS', 'FIPS-203 ML-KEM-1024 (1,568 B ciphertext) + AES-256-GCM (12 B IV / 16 B tag) HNDL archive envelope verified.'));
     }
   }
 
-  // AML-029: Goldilocks 64-Query FRI ZK-Sanctions / ZK-KYT Proof Verifier
+  // AML-029: Deterministic Goldilocks 64-Query FRI STARK Receipt & SHA3-512 Commitment Verification
+  // (Honest framing: verifies cryptographic SHA3-512 commitment over trace/FRI roots and parameter bounds — not an in-JS AIR prover)
   {
     const zk = v.goldilocksStarkProof ?? {};
     let fieldPrimeValid = false;
@@ -94,14 +135,21 @@ export function evaluateModuleF(bundle) {
     if (Number(zk.soundnessBits ?? 0) < 128) errs.push('SOUNDNESS_UNDER_128_BITS');
     if (!Number.isFinite(zk.verifyLatencyMs) || zk.verifyLatencyMs > 4.7) errs.push('VERIFY_LATENCY_GT_4_7MS');
     if (zk.trustedSetupRequired === true) errs.push('TRUSTED_SETUP_NOT_ALLOWED');
+    if (!isHexOfByteLength(zk.traceCommitmentHex, 64)) errs.push('MISSING_TRACE_COMMITMENT_SHA3_512');
+    if (!isHexOfByteLength(zk.friRootHex, 64)) errs.push('MISSING_FRI_ROOT_SHA3_512');
+    const expectedCommitment = computeGoldilocksReceiptCommitment(zk);
+    if (!isHexOfByteLength(zk.commitmentSha3_512Hex, 64) || zk.commitmentSha3_512Hex.toLowerCase() !== expectedCommitment) {
+      errs.push('RECEIPT_COMMITMENT_SHA3_512_MISMATCH');
+    }
+
     if (errs.length > 0) {
-      findings.push(makeFinding('AML-029', 'FAIL', `Goldilocks FRI STARK verification failed: ${errs.join(', ')}.`, { errs }));
+      findings.push(makeFinding('AML-029', 'FAIL', `Goldilocks FRI STARK receipt commitment failed: ${errs.join(', ')}.`, { errs }));
     } else {
-      findings.push(makeFinding('AML-029', 'PASS', `Goldilocks 64-query FRI STARK verified (p=2^64-2^32+1, ${zk.friQueries} queries, ${zk.soundnessBits}-bit PQ soundness, ${zk.verifyLatencyMs} ms <= 4.7 ms).`));
+      findings.push(makeFinding('AML-029', 'PASS', `Goldilocks 64-query FRI STARK receipt commitment verified (SHA3-512=${expectedCommitment.slice(0, 16)}..., p=2^64-2^32+1, ${zk.friQueries}q, ${zk.soundnessBits}-bit PQ soundness).`));
     }
   }
 
-  // AML-030: Aegis Volatile-PUF HSM Custody, Threshold Refresh & Cryo-Tamper Bounds (Rule 12)
+  // AML-030: Aegis Volatile-PUF HSM Custody, Threshold Refresh & Cryo-Tamper Bounds
   {
     const hsm = v.aegisHsm ?? {};
     const errs = [];

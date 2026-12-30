@@ -1,5 +1,5 @@
 name: 'Syzygy AML, Sanctions & Dual-PQC goAML Verifier (30 Rules)'
-description: 'Zero-dependency Apache-2.0 CLI verifying AML/Sanctions bundles across 30 deterministic statutory & cryptographic rules (AML-001..AML-030) with OASIS SARIF 2.1.0 & CycloneDX 1.6 CBOM output.'
+description: 'Apache-2.0 CLI (1 dep: @noble/post-quantum) verifying AML/Sanctions bundles across 30 deterministic statutory & real FIPS 204/205 cryptographic rules (AML-001..AML-030) with OASIS SARIF 2.1.0 & CycloneDX 1.6 CBOM output.'
 author: 'Syzygy Holdings B.V. (Standalone EU Entity) & Syzygy Defense, Inc. (Standalone US Entity)'
 branding:
   icon: 'shield'
@@ -25,6 +25,10 @@ inputs:
     description: 'Output path for OWASP CycloneDX 1.6 CBOM report'
     required: false
     default: 'syzygy-aml-cbom.cdx.json'
+  license:
+    description: 'Optional offline .syzygy-lic.json path or base64 license'
+    required: false
+    default: ''
 
 outputs:
   verdict:
@@ -49,6 +53,14 @@ outputs:
 runs:
   using: 'composite'
   steps:
+    - name: Install @noble/post-quantum runtime dependency
+      shell: bash
+      run: |
+        set -euo pipefail
+        if [ ! -d "${{ github.action_path }}/node_modules/@noble/post-quantum" ]; then
+          npm --prefix "${{ github.action_path }}" install --omit=dev --ignore-scripts --no-audit --no-fund
+        fi
+
     - name: Run Syzygy AML & Sanctions Verifier
       id: aml_verify
       shell: bash
@@ -58,6 +70,7 @@ runs:
         INPUT_STRICT: ${{ inputs.strict }}
         INPUT_SARIF: ${{ inputs.sarif-output }}
         INPUT_CBOM: ${{ inputs.cbom-output }}
+        SYZYGY_LICENSE: ${{ inputs.license }}
         CLI_BIN: ${{ github.action_path }}/bin/syzygy-aml-verify.mjs
       run: |
         set -euo pipefail
@@ -75,19 +88,30 @@ runs:
           --json "$REPORT_JSON" \
           "${STRICT_ARGS[@]}" || VERIFY_EXIT=$?
 
-        node -e '
-          const fs = require("node:fs");
-          const report = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
-          const out = [
-            `verdict=${report.verdict}`,
-            `score_pct=${report.scorePct}`,
-            `passed_count=${report.passedCount}`,
-            `failed_count=${report.failedCount}`,
-            `sarif_path=${process.argv[2]}`,
-            `cbom_path=${process.argv[3]}`,
-          ].join("\n") + "\n";
-          fs.appendFileSync(process.env.GITHUB_OUTPUT, out);
-        ' "$REPORT_JSON" "$INPUT_SARIF" "$INPUT_CBOM"
+        if [ -f "$REPORT_JSON" ]; then
+          node --input-type=module -e '
+            import fs from "node:fs";
+            const report = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+            const out = [
+              `verdict=${report.verdict}`,
+              `score_pct=${report.scorePct}`,
+              `passed_count=${report.passedCount}`,
+              `failed_count=${report.failedCount}`,
+              `sarif_path=${process.argv[2]}`,
+              `cbom_path=${process.argv[3]}`,
+            ].join("\n") + "\n";
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, out);
+          ' "$REPORT_JSON" "$INPUT_SARIF" "$INPUT_CBOM"
+        else
+          {
+            echo "verdict=CLI_USAGE_ERROR"
+            echo "score_pct=0"
+            echo "passed_count=0"
+            echo "failed_count=30"
+            echo "sarif_path="
+            echo "cbom_path="
+          } >> "$GITHUB_OUTPUT"
+        fi
 
         if [ "$VERIFY_EXIT" -ne 0 ]; then
           echo "AML/Sanctions verification failed with exit code $VERIFY_EXIT."
@@ -101,10 +125,10 @@ runs:
         # SYZYGY_W87_STEP_SUMMARY
         if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
           {
-            echo "### SYZYGY Compliance Check — `@syzygy-pqc/aml-sanctions-verify@1.0.0`"
+            echo "### SYZYGY Compliance Check — \`@syzygy-pqc/aml-sanctions-verify@1.1.0\`"
             echo ""
-            echo "| Package | License | Pro / Enterprise Suite | Live Portal |"
-            echo "| :--- | :---: | :--- | :--- |"
-            echo "| `@syzygy-pqc/aml-sanctions-verify` | Apache-2.0 | SYZ-SANCTIONS-SCREEN Enterprise | [syzygy-pqc.eu](https://syzygy-pqc.eu/?dealroom=commercial&pkg=aml-sanctions-verify&cliff=eic-aml-genius-jan&sku=syz-finint-tax-sandbox-mo) |"
+            echo "| Package | Verdict | Score | Passed / Failed | Pro Suite |"
+            echo "| :--- | :---: | :---: | :---: | :--- |"
+            echo "| \`@syzygy-pqc/aml-sanctions-verify\` | \`${{ steps.aml_verify.outputs.verdict }}\` | \`${{ steps.aml_verify.outputs.score_pct }}%\` | \`${{ steps.aml_verify.outputs.passed_count }} / ${{ steps.aml_verify.outputs.failed_count }}\` | [syzygy-pqc.eu](https://syzygy-pqc.eu/?dealroom=commercial&pkg=aml-sanctions-verify&cliff=eic-aml-genius-jan&sku=syz-finint-tax-sandbox-mo) |"
           } >> "$GITHUB_STEP_SUMMARY"
         fi
